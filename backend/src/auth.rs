@@ -55,7 +55,6 @@ fn issue_token(user_id: i64, username: &str) -> Result<String> {
         exp,
     };
 
-    // jsonwebtoken 12.0: from_secret 返回 Result
     let encoding_key = EncodingKey::from_secret(secret().as_bytes())
         .map_err(|e| AppError::internal(e.to_string()))?;
 
@@ -72,9 +71,7 @@ pub async fn register(
         return Err(AppError::bad_request("username required"));
     }
     if req.password.len() < 6 {
-        return Err(AppError::bad_request(
-            "password must be at least 6 characters",
-        ));
+        return Err(AppError::bad_request("password must be at least 6 characters"));
     }
 
     let hash = hash_password(&req.password)?;
@@ -122,13 +119,9 @@ pub async fn login(
 }
 
 pub async fn me(Extension(user): Extension<CurrentUser>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "id": user.id,
-        "username": user.username
-    }))
+    Json(serde_json::json!({ "id": user.id, "username": user.username }))
 }
 
-/// 认证中间件：校验 Bearer token，把 CurrentUser 注入请求扩展
 pub async fn require_auth(mut req: Request, next: Next) -> Result<Response> {
     let token = req
         .headers()
@@ -138,7 +131,6 @@ pub async fn require_auth(mut req: Request, next: Next) -> Result<Response> {
         .ok_or_else(|| AppError::unauthorized("missing bearer token"))?
         .to_string();
 
-    // jsonwebtoken 12.0: from_secret 返回 Result
     let decoding_key = DecodingKey::from_secret(secret().as_bytes())
         .map_err(|e| AppError::internal(e.to_string()))?;
 
