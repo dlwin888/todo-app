@@ -13,6 +13,13 @@ pub async fn init() -> anyhow::Result<Db> {
     let mut settings = Settings::default();
     settings.temporary = false;    // 数据保留到本地目录
     settings.port = 5433;          // 避开默认 5432
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    settings.data_dir = exe_dir.join("pgdata");
+    // 显式固定密码，避免每次启动密码漂移
+    settings.password = "postgres".to_string();
 
     let mut pg = PostgreSQL::new(settings);
 
@@ -27,6 +34,11 @@ pub async fn init() -> anyhow::Result<Db> {
         pg.create_database(db_name).await?;
         tracing::info!("database '{}' created", db_name);
     }
+
+    tracing::info!(
+        "pg credentials: user={} password={}",
+        s.username, s.password
+    );
 
     let url = format!(
         "postgres://{}:{}@{}:{}/{}",

@@ -1,38 +1,66 @@
+mod auth;
 mod db;
 mod error;
-mod handlers;
 mod models;
+mod notes;
 
-use axum::routing::{get, patch};
+use axum::http::{header, StatusCode, Uri};
+use axum::middleware;
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, patch, post};
 use axum::Router;
-use tower_http::services::{ServeDir, ServeFile};
+use rust_embed::RustEmbed;
 use tower_http::trace::TraceLayer;
+
+#[derive(RustEmbed)]
+#[folder = "$CARGO_MANIFEST_DIR/../frontend/dist"]
+struct Assets;
+
+async fn static_handler(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+
+    if let Some(content) = Assets::get(path) {
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        return (
+            [(header::CONTENT_TYPE, mime.as_ref())],
+            content.data,
+        )
+            .into_response();
+    }
+
+    // SPA fallback：非 API 的未知路径都回 index.html
+    match Assets::get("index.html") {
+        Some(index) => Html(index.data).into_response(),
+        None => (StatusCode::NOT_FOUND, "index.html missing").into_response(),
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
-    // 初始化嵌入式 PostgreSQL 并拿到连接池
     let db = db::init().await?;
-
-    // 跑 migrations
     sqlx::migrate!("./migrations").run(&db.pool).await?;
     tracing::info!("migrations applied");
 
-    // 静态文件（生产环境用；开发时前端走 vite）
-    let static_service = ServeDir::new("../frontend/dist")
-        .not_found_service(ServeFile::new("../frontend/dist/index.html"));
+    let auth_routes = Router::new()
+        .route("/register", post(auth::register))
+        .route("/login", post(auth::login));
+
+    let protected_routes = Router::new()
+        .route("/me", get(auth::me))
+        .route("/notes", get(notes::list_notes).post(notes::create_note))
+        .route(
+            "/notes/{id}",
+            patch(notes::update_note).delete(notes::delete_note),
+        )
+        .route_layer(middleware::from_fn(auth::require_auth));
 
     let app = Router::new()
-        .route(
-            "/api/todos",
-            get(handlers::list_todos).post(handlers::create_todo),
-        )
-        .route(
-            "/api/todos/{id}",
-            patch(handlers::update_todo).delete(handlers::delete_todo),
-        )
-        .fallback_service(static_service)
+        .nest("/api/auth", auth_routes)
+        .nest("/api", protected_routes)
+        .fallback(static_handler)
         .layer(TraceLayer::new_for_http())
         .with_state(db.pool.clone());
 
@@ -40,8 +68,6 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("listening on http://0.0.0.0:3000");
 
     axum::serve(listener, app).await?;
-
-    // db 在这里 drop，PostgreSQL 停止 —— 这是预期行为
     drop(db);
     Ok(())
 }

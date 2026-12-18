@@ -16,4 +16,8 @@ anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 
 # 嵌入式 PostgreSQL（下载并管理二进制，无需系统安装）
-postgresql_embedded = { version = "0.22", features = ["tokio"] }
+postgresql_embedded = { version = "0.22", features = ["tokio", "bundled"] }
+argon2 = "0.5.3"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+rust-embed = { version = "8", features = ["interpolate-folder-path", "compression"] }
+mime_guess = "2.0.5"
