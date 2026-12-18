@@ -1,17 +1,10 @@
-mod attachments;
-mod auth;
-mod db;
-mod error;
-mod markdown;
-mod models;
-mod notes;
-
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, StatusCode, Uri};
 use axum::middleware;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::Router;
+use backend::{attachments, auth, db, notes};
 use rust_embed::RustEmbed;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -27,11 +20,7 @@ async fn static_handler(uri: Uri) -> Response {
 
     if let Some(content) = Assets::get(path) {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
-        return (
-            [(header::CONTENT_TYPE, mime.as_ref())],
-            content.data,
-        )
-            .into_response();
+        return ([(header::CONTENT_TYPE, mime.as_ref())], content.data).into_response();
     }
 
     match Assets::get("index.html") {
@@ -48,7 +37,6 @@ async fn main() -> anyhow::Result<()> {
     sqlx::migrate!("./migrations").run(&db.pool).await?;
     tracing::info!("migrations applied");
 
-    // 清理任务
     let shutdown = CancellationToken::new();
     let cleanup_token = shutdown.clone();
     let cleanup_pool = db.pool.clone();
