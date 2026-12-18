@@ -87,7 +87,7 @@ async fn main() -> anyhow::Result<()> {
         .with_state(db.pool.clone());
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     tracing::info!("listening on http://0.0.0.0:{port}");
 
     axum::serve(listener, app).await?;
