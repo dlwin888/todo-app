@@ -25,16 +25,15 @@ const router = useRouter()
 const username = ref(localStorage.getItem('username') || '')
 const notes = ref<Note[]>([])
 const newTitle = ref('')
+const newContent = ref('')
 const searchQuery = ref('')
 const loading = ref(false)
 const editingId = ref<number | null>(null)
 const editingContent = ref('')
+const showNewForm = ref(false)
 
-// note_id -> Attachment[]
 const attachments = ref<Record<number, Attachment[]>>({})
-// attachment_id -> blob URL（图片预览用）
 const blobUrls = ref<Record<number, string>>({})
-// note_id -> 上传中？
 const uploading = ref<Record<number, boolean>>({})
 
 async function load() {
@@ -55,7 +54,6 @@ async function loadAttachments(noteId: number) {
   try {
     const { data } = await api.get<Attachment[]>(`/notes/${noteId}/attachments`)
     attachments.value[noteId] = data
-    // 图片附件预加载 blob 用于预览
     for (const att of data) {
       if (att.content_type.startsWith('image/') && !blobUrls.value[att.id]) {
         try {
@@ -76,17 +74,21 @@ async function loadAttachments(noteId: number) {
 async function add() {
   const title = newTitle.value.trim()
   if (!title) return
-  const { data } = await api.post<Note>('/notes', { title, content: '' })
+  const { data } = await api.post<Note>('/notes', {
+    title,
+    content: newContent.value,
+  })
   notes.value.unshift(data)
   attachments.value[data.id] = []
   newTitle.value = ''
+  newContent.value = ''
+  showNewForm.value = false
 }
 
 async function remove(id: number) {
   if (!confirm('删除这条笔记及其所有附件？')) return
   await api.delete(`/notes/${id}`)
   notes.value = notes.value.filter((n) => n.id !== id)
-  // 清理该笔记附件的 blob URL
   for (const att of attachments.value[id] || []) {
     const url = blobUrls.value[att.id]
     if (url) {
@@ -127,7 +129,6 @@ async function uploadFile(noteId: number, event: Event) {
     if (!attachments.value[noteId]) attachments.value[noteId] = []
     attachments.value[noteId].unshift(data)
 
-    // 新上传的图片立即生成预览
     if (data.content_type.startsWith('image/')) {
       const res = await api.get(`/notes/${noteId}/attachments/${data.id}`, {
         responseType: 'blob',
@@ -194,306 +195,743 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="notes">
-    <header>
-      <h1>我的笔记</h1>
-      <div>
-        <span class="user">{{ username }}</span>
-        <button @click="logout">退出</button>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-logo">N</div>
+          <span class="brand-name">Notes</span>
+        </div>
+        <div class="topbar-right">
+          <span class="user-chip">
+            <span class="avatar">{{ username.charAt(0).toUpperCase() }}</span>
+            {{ username }}
+          </span>
+          <button class="btn btn-ghost" @click="logout">退出</button>
+        </div>
       </div>
     </header>
 
-    <input
-      v-model="searchQuery"
-      @input="load"
-      placeholder="搜索标题或内容..."
-      class="search"
-    />
-
-    <form @submit.prevent="add" class="add">
-      <input v-model="newTitle" placeholder="新笔记标题..." autofocus />
-      <button type="submit">新建</button>
-    </form>
-
-    <p v-if="loading">加载中...</p>
-    <p v-else-if="notes.length === 0" class="empty">
-      {{ searchQuery ? '没有匹配的笔记' : '还没有笔记，先建一条吧' }}
-    </p>
-
-    <ul v-else>
-      <li v-for="note in notes" :key="note.id">
-        <div class="row">
-          <strong>{{ note.title }}</strong>
-          <div>
-            <button @click="startEdit(note)">编辑</button>
-            <button @click="remove(note.id)" class="del">删除</button>
-          </div>
+    <main class="container">
+      <div class="toolbar">
+        <div class="search-wrapper">
+          <svg class="search-icon" viewBox="0 0 20 20" fill="currentColor">
+            <path
+              fill-rule="evenodd"
+              d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"
+              clip-rule="evenodd"
+            />
+          </svg>
+          <input
+            v-model="searchQuery"
+            @input="load"
+            placeholder="搜索笔记..."
+            class="search-input"
+          />
         </div>
+        <button class="btn btn-primary" @click="showNewForm = !showNewForm">
+          {{ showNewForm ? '取消' : '+ 新建笔记' }}
+        </button>
+      </div>
 
-        <div v-if="editingId === note.id" class="edit">
+      <transition name="slide">
+        <div v-if="showNewForm" class="new-note-card card">
+          <input
+            v-model="newTitle"
+            placeholder="标题"
+            class="new-title-input"
+          />
           <textarea
-            v-model="editingContent"
-            rows="6"
-            placeholder="支持 Markdown..."
+            v-model="newContent"
+            rows="5"
+            placeholder="内容（支持 Markdown）..."
+            class="new-content-input"
           ></textarea>
-          <div class="edit-actions">
-            <button @click="saveEdit(note.id)">保存</button>
-            <button @click="editingId = null" class="cancel">取消</button>
+          <div class="new-note-actions">
+            <button class="btn btn-ghost" @click="showNewForm = false">取消</button>
+            <button class="btn btn-primary" @click="add">保存</button>
           </div>
         </div>
-        <div
-          v-else-if="note.content_html"
-          class="content"
-          v-html="note.content_html"
-        ></div>
-        <p v-else class="no-content">（无内容）</p>
+      </transition>
 
-        <!-- 附件区 -->
-        <div class="attachments">
-          <div class="att-header">
-            <label class="upload-btn">
-              {{ uploading[note.id] ? '上传中...' : '添加附件' }}
-              <input
-                type="file"
-                @change="uploadFile(note.id, $event)"
-                :disabled="uploading[note.id]"
-                hidden
-              />
-            </label>
+      <p v-if="loading" class="state-text">加载中...</p>
+      <div v-else-if="notes.length === 0" class="empty-state">
+        <div class="empty-icon">📝</div>
+        <h3>{{ searchQuery ? '没有匹配的笔记' : '还没有笔记' }}</h3>
+        <p>{{ searchQuery ? '换个关键词试试' : '点击右上角"新建笔记"开始记录' }}</p>
+      </div>
+
+      <div v-else class="notes-list">
+        <article v-for="note in notes" :key="note.id" class="note-card card">
+          <div class="note-header">
+            <h2 class="note-title">{{ note.title }}</h2>
+            <div class="note-actions">
+              <button class="icon-btn" @click="startEdit(note)" title="编辑">
+                <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16">
+                  <path
+                    d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"
+                  />
+                </svg>
+              </button>
+              <button
+                class="icon-btn icon-btn-danger"
+                @click="remove(note.id)"
+                title="删除"
+              >
+                <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16">
+                  <path
+                    fill-rule="evenodd"
+                    d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+            </div>
           </div>
 
-          <div v-if="attachments[note.id]?.length" class="att-list">
-            <div v-for="att in attachments[note.id]" :key="att.id" class="att">
-              <img
-                v-if="isImage(att.content_type) && blobUrls[att.id]"
-                :src="blobUrls[att.id]"
-                class="att-preview"
-                :alt="att.filename"
-              />
-              <div class="att-info">
-                <span class="att-name">{{ att.filename }}</span>
-                <span class="att-meta">{{ formatSize(att.size_bytes) }}</span>
-              </div>
-              <div class="att-actions">
-                <button @click="downloadAttachment(note.id, att)" class="link-btn">
-                  下载
-                </button>
-                <button @click="deleteAttachment(note.id, att.id)" class="del">
-                  删除
-                </button>
+          <div v-if="editingId === note.id" class="edit-area">
+            <textarea
+              v-model="editingContent"
+              rows="8"
+              placeholder="支持 Markdown..."
+              class="edit-textarea"
+            ></textarea>
+            <div class="edit-actions">
+              <button class="btn btn-ghost" @click="editingId = null">取消</button>
+              <button class="btn btn-primary" @click="saveEdit(note.id)">保存</button>
+            </div>
+          </div>
+          <div
+            v-else-if="note.content_html"
+            class="markdown-body"
+            v-html="note.content_html"
+          ></div>
+          <p v-else class="no-content">（无内容）</p>
+
+          <div class="attachments">
+            <div class="att-toolbar">
+              <label class="btn btn-ghost btn-sm upload-label">
+                📎 {{ uploading[note.id] ? '上传中...' : '添加附件' }}
+                <input
+                  type="file"
+                  @change="uploadFile(note.id, $event)"
+                  :disabled="uploading[note.id]"
+                  hidden
+                />
+              </label>
+            </div>
+
+            <div v-if="attachments[note.id]?.length" class="att-grid">
+              <div
+                v-for="att in attachments[note.id]"
+                :key="att.id"
+                class="att-item"
+              >
+                <div class="att-preview-wrap">
+                  <img
+                    v-if="isImage(att.content_type) && blobUrls[att.id]"
+                    :src="blobUrls[att.id]"
+                    class="att-preview"
+                    :alt="att.filename"
+                  />
+                  <div v-else class="att-file-icon">📄</div>
+                </div>
+                <div class="att-body">
+                  <div class="att-name" :title="att.filename">
+                    {{ att.filename }}
+                  </div>
+                  <div class="att-meta">{{ formatSize(att.size_bytes) }}</div>
+                </div>
+                <div class="att-actions">
+                  <button
+                    class="icon-btn"
+                    @click="downloadAttachment(note.id, att)"
+                    title="下载"
+                  >
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      width="14"
+                      height="14"
+                    >
+                      <path
+                        fill-rule="evenodd"
+                        d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z"
+                        clip-rule="evenodd"
+                      />
+                    </svg>
+                  </button>
+                  <button
+                    class="icon-btn icon-btn-danger"
+                    @click="deleteAttachment(note.id, att.id)"
+                    title="删除"
+                  >
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      width="14"
+                      height="14"
+                    >
+                      <path
+                        fill-rule="evenodd"
+                        d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                        clip-rule="evenodd"
+                      />
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      </li>
-    </ul>
-  </main>
+        </article>
+      </div>
+    </main>
+  </div>
 </template>
 
 <style scoped>
-.notes {
-  max-width: 720px;
-  margin: 2rem auto;
-  font-family: system-ui;
-  padding: 0 1rem;
+.app-shell {
+  min-height: 100vh;
+  background: #f6f7f9;
 }
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1.5rem;
+
+.topbar {
+  background: white;
+  border-bottom: 1px solid #e5e7eb;
+  position: sticky;
+  top: 0;
+  z-index: 10;
 }
-header .user {
-  margin-right: 0.75rem;
-  color: #555;
-}
-.search {
-  width: 100%;
-  padding: 0.5rem;
-  margin-bottom: 1rem;
-  font-size: 0.95rem;
-  box-sizing: border-box;
-}
-.add {
-  display: flex;
-  gap: 0.5rem;
-  margin-bottom: 1.5rem;
-}
-.add input {
-  flex: 1;
-  padding: 0.5rem;
-  font-size: 1rem;
-}
-.add button {
-  padding: 0.5rem 1rem;
-  cursor: pointer;
-}
-ul {
-  list-style: none;
-  padding: 0;
-}
-li {
-  padding: 0.75rem 0;
-  border-bottom: 1px solid #eee;
-}
-.row {
+
+.topbar-inner {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0.75rem 1.5rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
-.row button {
-  cursor: pointer;
-  margin-left: 0.25rem;
-}
-.content {
-  margin: 0.5rem 0;
-  line-height: 1.6;
-}
-.content :deep(h1) {
-  font-size: 1.4rem;
-  margin: 0.5rem 0;
-}
-.content :deep(h2) {
-  font-size: 1.2rem;
-  margin: 0.5rem 0;
-}
-.content :deep(h3) {
-  font-size: 1.05rem;
-  margin: 0.5rem 0;
-}
-.content :deep(code) {
-  background: #f4f4f4;
-  padding: 0.1rem 0.3rem;
-  border-radius: 3px;
-  font-size: 0.9em;
-}
-.content :deep(pre) {
-  background: #f4f4f4;
-  padding: 0.75rem;
-  border-radius: 4px;
-  overflow-x: auto;
-}
-.content :deep(a) {
-  color: #0366d6;
-}
-.content :deep(ul) {
-  list-style: disc;
-  padding-left: 1.5rem;
-}
-.content :deep(ol) {
-  list-style: decimal;
-  padding-left: 1.5rem;
-}
-.content :deep(table) {
-  border-collapse: collapse;
-  margin: 0.5rem 0;
-}
-.content :deep(th),
-.content :deep(td) {
-  border: 1px solid #ccc;
-  padding: 0.4rem 0.6rem;
-}
-.no-content {
-  color: #888;
-  margin: 0.5rem 0;
-  font-style: italic;
-}
-.edit {
-  margin: 0.5rem 0;
-}
-.edit textarea {
-  width: 100%;
-  font-family: ui-monospace, monospace;
-  font-size: 0.95rem;
-  padding: 0.5rem;
-  box-sizing: border-box;
-}
-.edit-actions {
-  margin-top: 0.5rem;
+
+.brand {
   display: flex;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.6rem;
 }
-.edit-actions button {
-  cursor: pointer;
-}
-.cancel {
-  color: #666;
-}
-.attachments {
-  margin-top: 0.75rem;
-}
-.att-header {
-  margin-bottom: 0.5rem;
-}
-.upload-btn {
-  display: inline-block;
-  padding: 0.35rem 0.75rem;
-  background: #f0f0f0;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  cursor: pointer;
+
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  background: #2563eb;
+  color: white;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
   font-size: 0.85rem;
 }
-.upload-btn:hover {
-  background: #e8e8e8;
+
+.brand-name {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: #111827;
 }
-.att-list {
+
+.topbar-right {
   display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
+  align-items: center;
+  gap: 0.75rem;
 }
-.att {
+
+.user-chip {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.4rem;
-  background: #f9f9f9;
-  border-radius: 4px;
+  font-size: 0.85rem;
+  color: #374151;
 }
-.att-preview {
-  max-width: 80px;
-  max-height: 80px;
-  border-radius: 4px;
-  object-fit: cover;
+
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #e0e7ff;
+  color: #3730a3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 0.75rem;
 }
-.att-info {
+
+.container {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.toolbar {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.search-wrapper {
   flex: 1;
+  position: relative;
+}
+
+.search-icon {
+  position: absolute;
+  left: 0.85rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: #9ca3af;
+  pointer-events: none;
+}
+
+.search-input {
+  width: 100%;
+  padding: 0.6rem 0.75rem 0.6rem 2.4rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  background: white;
+  transition: all 0.15s;
+  color: #111827;
+}
+
+.search-input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.btn {
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s;
+  font-family: inherit;
+}
+
+.btn-primary {
+  background: #2563eb;
+  color: white;
+}
+
+.btn-primary:hover {
+  background: #1d4ed8;
+}
+
+.btn-ghost {
+  background: white;
+  color: #374151;
+  border-color: #e5e7eb;
+}
+
+.btn-ghost:hover {
+  background: #f9fafb;
+  border-color: #d1d5db;
+}
+
+.btn-sm {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.82rem;
+}
+
+.card {
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.new-note-card {
+  padding: 1.25rem;
+  margin-bottom: 1.5rem;
   display: flex;
   flex-direction: column;
+  gap: 0.75rem;
+}
+
+.new-title-input {
+  width: 100%;
+  padding: 0.5rem 0;
+  border: none;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 1.1rem;
+  font-weight: 600;
+  background: transparent;
+  color: #111827;
+  font-family: inherit;
+}
+
+.new-title-input:focus {
+  outline: none;
+  border-bottom-color: #2563eb;
+}
+
+.new-content-input {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  resize: vertical;
+  background: #f9fafb;
+  color: #111827;
+}
+
+.new-content-input:focus {
+  outline: none;
+  border-color: #2563eb;
+  background: white;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.new-note-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.state-text {
+  color: #6b7280;
+  text-align: center;
+  padding: 2rem 0;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 4rem 1rem;
+  color: #6b7280;
+}
+
+.empty-icon {
+  font-size: 3rem;
+  margin-bottom: 1rem;
+}
+
+.empty-state h3 {
+  margin: 0 0 0.5rem;
+  color: #111827;
+  font-size: 1.1rem;
+}
+
+.empty-state p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.note-card {
+  padding: 1.25rem;
+}
+
+.note-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.note-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #111827;
+}
+
+.note-actions {
+  display: flex;
+  gap: 0.25rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.note-card:hover .note-actions {
+  opacity: 1;
+}
+
+.icon-btn {
+  background: transparent;
+  border: none;
+  padding: 0.35rem;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.icon-btn:hover {
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.icon-btn-danger:hover {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.edit-area {
+  margin: 0.75rem 0;
+}
+
+.edit-textarea {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  resize: vertical;
+  background: #f9fafb;
+  color: #111827;
+}
+
+.edit-textarea:focus {
+  outline: none;
+  border-color: #2563eb;
+  background: white;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.markdown-body {
+  font-size: 0.92rem;
+  line-height: 1.6;
+  color: #374151;
+}
+
+.markdown-body :deep(h1) {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 1rem 0 0.5rem;
+  color: #111827;
+}
+
+.markdown-body :deep(h2) {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 1rem 0 0.5rem;
+  color: #111827;
+}
+
+.markdown-body :deep(h3) {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 0.75rem 0 0.4rem;
+  color: #111827;
+}
+
+.markdown-body :deep(p) {
+  margin: 0.5rem 0;
+}
+
+.markdown-body :deep(ul),
+.markdown-body :deep(ol) {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.markdown-body :deep(ul) {
+  list-style: disc;
+}
+
+.markdown-body :deep(ol) {
+  list-style: decimal;
+}
+
+.markdown-body :deep(code) {
+  background: #f3f4f6;
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.85em;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: #be185d;
+}
+
+.markdown-body :deep(pre) {
+  background: #1f2937;
+  color: #f9fafb;
+  padding: 0.85rem;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  font-size: 0.85em;
+}
+
+.markdown-body :deep(pre code) {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.markdown-body :deep(a) {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.markdown-body :deep(a:hover) {
+  color: #1d4ed8;
+}
+
+.markdown-body :deep(blockquote) {
+  border-left: 3px solid #e5e7eb;
+  padding-left: 1rem;
+  margin: 0.5rem 0;
+  color: #6b7280;
+}
+
+.markdown-body :deep(table) {
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.9em;
+}
+
+.markdown-body :deep(th),
+.markdown-body :deep(td) {
+  border: 1px solid #e5e7eb;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+
+.markdown-body :deep(th) {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+.no-content {
+  color: #9ca3af;
+  font-style: italic;
+  margin: 0.5rem 0;
+  font-size: 0.9rem;
+}
+
+.attachments {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #f3f4f6;
+}
+
+.att-toolbar {
+  margin-bottom: 0.75rem;
+}
+
+.upload-label {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.att-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.att-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem;
+  background: #f9fafb;
+  border-radius: 8px;
+  border: 1px solid #f3f4f6;
+}
+
+.att-preview-wrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: white;
+  border: 1px solid #e5e7eb;
+}
+
+.att-preview {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.att-file-icon {
+  font-size: 1.5rem;
+}
+
+.att-body {
+  flex: 1;
   min-width: 0;
 }
+
 .att-name {
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: #111827;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .att-meta {
-  font-size: 0.75rem;
-  color: #888;
+  font-size: 0.78rem;
+  color: #9ca3af;
 }
+
 .att-actions {
   display: flex;
-  gap: 0.25rem;
+  gap: 0.15rem;
 }
-.att-actions button {
-  cursor: pointer;
-  font-size: 0.85rem;
+
+.slide-enter-active,
+.slide-leave-active {
+  transition: all 0.2s ease;
 }
-.link-btn {
-  background: none;
-  border: none;
-  color: #0366d6;
-  text-decoration: underline;
-  padding: 0.25rem;
+
+.slide-enter-from,
+.slide-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
 }
-.del {
-  color: #c00;
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-.empty {
-  color: #888;
+
+@media (max-width: 640px) {
+  .topbar-inner {
+    padding: 0.75rem 1rem;
+  }
+  .container {
+    padding: 1rem;
+  }
+  .toolbar {
+    flex-direction: column;
+  }
+  .new-title-input {
+    font-size: 1rem;
+  }
 }
 </style>
