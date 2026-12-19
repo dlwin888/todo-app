@@ -21,49 +21,44 @@ jobs:
           script_stop: true
           script: |
             set -e
-            APP_DIR=/www/wwwroot/notes
+            SRC=/opt/todo-app
+            RUN=/www/wwwroot/notes
             APP_PORT=3002
+            BIN=$RUN/backend
 
             echo "==> 停旧进程"
-            pkill -f "$APP_DIR/backend-bin" || true
+            pkill -f "$BIN" || true
             pkill -u www -f postgres || true
             sleep 2
 
             echo "==> 拉代码"
-            cd $APP_DIR
+            cd $SRC
             git fetch origin main
             git reset --hard origin/main
 
             echo "==> 前端构建"
-            cd $APP_DIR/frontend
+            cd $SRC/frontend
             npm ci
             npm run build
 
             echo "==> 后端构建"
-            cd $APP_DIR/backend
+            cd $SRC/backend
             cargo build --release
 
-            echo "==> 替换二进制"
-            cp target/release/backend $APP_DIR/backend-bin.new
-            chown www:www $APP_DIR/backend-bin.new
-            chmod +x $APP_DIR/backend-bin.new
-            mv $APP_DIR/backend-bin.new $APP_DIR/backend-bin
+            echo "==> 替换运行二进制"
+            cp $SRC/backend/target/release/backend $BIN.new
+            chown www:www $BIN.new
+            chmod +x $BIN.new
+            mv $BIN.new $BIN
 
-            echo "==> 数据目录权限"
-            mkdir -p $APP_DIR/pgdata
-            chown -R www:www $APP_DIR/pgdata
-            chmod 700 $APP_DIR/pgdata
+            echo "==> 权限"
+            chown www:www $RUN/start.sh
+            chmod +x $RUN/start.sh
+            chown -R www:www $RUN/pgdata
+            chmod 700 $RUN/pgdata
 
             echo "==> 启动"
-            cd $APP_DIR
-            JWT=$(grep -oP 'JWT_SECRET=\K.*' $APP_DIR/start.sh | head -1 | tr -d '"' | tr -d "'")
-            su -s /bin/bash www -c "
-              export PG_DATA_DIR=$APP_DIR/pgdata
-              export JWT_SECRET='$JWT'
-              export RUST_LOG=info
-              export PORT=$APP_PORT
-              nohup $APP_DIR/backend-bin > /www/wwwlogs/notes.log 2>&1 &
-            "
+            su -s /bin/bash www -c "cd $RUN && nohup ./start.sh > /dev/null 2>&1 &"
 
             echo "==> 健康检查"
             for i in $(seq 1 15); do
@@ -72,9 +67,9 @@ jobs:
                 echo "✓ 服务已就绪 (api/notes → 401)"
                 exit 0
               fi
-              echo "  等待服务启动 ($i/15)... 当前状态码: $code"
+              echo "  等待服务启动 ($i/15)... 状态: $code"
               sleep 2
             done
-            echo "!! 服务启动超时，看日志："
+            echo "!! 启动超时"
             tail -30 /www/wwwlogs/notes.log
             exit 1
