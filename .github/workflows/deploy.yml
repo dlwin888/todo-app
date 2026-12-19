@@ -63,7 +63,7 @@ jobs:
             chmod 700 $RUN/pgdata
 
             echo "==> 启动"
-            su -s /bin/bash www -c "cd $RUN && nohup ./start.sh > /dev/null 2>&1 &"
+            systemctl restart notes
 
             echo "==> 健康检查"
             for i in $(seq 1 15); do
