@@ -22,7 +22,6 @@ jobs:
           script: |
             set -e
 
-            # Rust/cargo 在 ~/.cargo/bin，SSH 非交互 shell 默认不会 source .bashrc
             [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
             export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
@@ -31,7 +30,9 @@ jobs:
             APP_PORT=3002
             BIN=$RUN/backend
 
-            echo "==> 停旧进程"
+            echo "==> 停止服务"
+            systemctl stop notes || true
+            # 兜底：如果之前有非 systemd 管理的残留进程
             pkill -f "$BIN" || true
             pkill -u www -f postgres || true
             sleep 2
@@ -57,17 +58,17 @@ jobs:
             mv $BIN.new $BIN
 
             echo "==> 权限"
-            chown www:www $RUN/start.sh
-            chmod +x $RUN/start.sh
             chown -R www:www $RUN/pgdata
             chmod 700 $RUN/pgdata
+            chown -R www:www $RUN/.theseus 2>/dev/null || true
 
-            echo "==> 启动"
-            systemctl restart notes
+            echo "==> 启动（systemd）"
+            systemctl daemon-reload
+            systemctl start notes
 
             echo "==> 健康检查"
             for i in $(seq 1 15); do
-              code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$APP_PORT/api/notes)
+              code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$APP_PORT/api/notes 2>/dev/null || echo "000")
               if [ "$code" = "401" ]; then
                 echo "✓ 服务已就绪 (api/notes → 401)"
                 exit 0
@@ -77,5 +78,7 @@ jobs:
             done
 
             echo "!! 启动超时，日志："
-            tail -30 /www/wwwlogs/notes.log
+            journalctl -u notes -n 40 --no-pager
+            echo "!! 服务状态："
+            systemctl status notes --no-pager
             exit 1
